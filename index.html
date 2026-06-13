@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Control ESP BLE</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f4f4f9;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        button {
+            padding: 15px 30px;
+            font-size: 18px;
+            margin: 10px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            width: 100%;
+            max-width: 300px;
+            transition: background-color 0.3s;
+        }
+        #btnConnect {
+            background-color: #007bff;
+            color: white;
+            font-weight: bold;
+        }
+        #btnConnect.connected {
+            background-color: #dc3545;
+        }
+        .action-btn {
+            background-color: #28a745;
+            color: white;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        #visorMensaje {
+            margin-top: 20px;
+            width: 100%;
+            max-width: 300px;
+            height: 200px;
+            background: black;
+            color: lime;
+            padding: 10px;
+            box-sizing: border-box;
+            overflow-y: auto;
+            border-radius: 8px;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+
+    <button id="btnConnect">Conectar</button>
+
+    <button id="btn1" class="action-btn" disabled>Enviar "H"</button>
+    <button id="btn2" class="action-btn" disabled>Enviar "L"</button>
+
+    <div id="visorMensaje"></div>
+
+    <script>
+        // UUIDs exactos de tus bloques (Nota: Web Bluetooth exige que sean minúsculas)
+        const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+        const CHARACTERISTIC_WRITE_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"; // RX (Recibir en el ESP)
+        const CHARACTERISTIC_NOTIFY_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"; // TX (Transmitir desde el ESP)
+
+        // Variables Globales (Equivalentes a tus variables y componentes de estado)
+        let bleDevice = null;
+        let gattServer = null;
+        let writeCharacteristic = null;
+        let historial = "";
+
+        // Referencias a los elementos del DOM
+        const btnConnect = document.getElementById('btnConnect');
+        const btn1 = document.getElementById('btn1');
+        const btn2 = document.getElementById('btn2');
+        const visorMensaje = document.getElementById('visorMensaje');
+
+        // Función equivalente al procedimiento "Interaccion"
+        function interaccion(permitir) {
+            btn1.disabled = !permitir;
+            btn2.disabled = !permitir;
+        }
+
+        // Lógica del botón Conectar / Desconectar
+        btnConnect.addEventListener('click', async () => {
+            if (bleDevice && bleDevice.gatt.connected) {
+                // Si ya está conectado, el botón funciona para desconectar
+                bleDevice.gatt.disconnect();
+            } else {
+                // Iniciar proceso de conexión
+                conectarBLE();
+            }
+        });
+
+        async function conectarBLE() {
+            try {
+                btnConnect.textContent = "Conectando...";
+                
+                // Pedir dispositivo al usuario (Abre el menú nativo de Android)
+                // Filtramos para que solo muestre dispositivos que tengan tu Servicio UUID
+                bleDevice = await navigator.bluetooth.requestDevice({
+                    filters: [{ services: [SERVICE_UUID] }]
+                });
+
+                // Detectar evento de desconexión física o manual
+                bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
+
+                // Conectar al servidor GATT
+                gattServer = await bleDevice.gatt.connect();
+
+                // Obtener el Servicio Principal
+                const service = await gattServer.getPrimaryService(SERVICE_UUID);
+
+                // Obtener característica para ESCRIBIR (EnviarBLE)
+                writeCharacteristic = await service.getCharacteristic(CHARACTERISTIC_WRITE_UUID);
+
+                // Obtener característica para LEER/NOTIFICACIONES (StringsReceived)
+                const notifyCharacteristic = await service.getCharacteristic(CHARACTERISTIC_NOTIFY_UUID);
+                
+                // Iniciar recepción de datos (Equivalente al RegisterForStrings y Clock1)
+                await notifyCharacteristic.startNotifications();
+                notifyCharacteristic.addEventListener('characteristicvaluechanged', handleStringsReceived);
+
+                // Actualizar interfaz: Conexión exitosa
+                btnConnect.textContent = "Desconectar";
+                btnConnect.classList.add("connected");
+                interaccion(true); // Habilitar botones
+
+            } catch (error) {
+                console.error("Error de conexión:", error);
+                btnConnect.textContent = "Conectar";
+                interaccion(false);
+            }
+        }
+
+        // Equivalente a BluetoothLE1.Disconnected / ConnectionFailed
+        function onDisconnected() {
+            btnConnect.textContent = "Conectar";
+            btnConnect.classList.remove("connected");
+            interaccion(false); // Deshabilitar botones
+            bleDevice = null;
+            writeCharacteristic = null;
+        }
+
+        // Eventos de los botones para enviar mensajes
+        btn1.addEventListener('click', () => enviarBLE("H"));
+        btn2.addEventListener('click', () => enviarBLE("L"));
+
+        // Equivalente al procedimiento "EnviarBLE"
+        async function enviarBLE(mensaje) {
+            if (!writeCharacteristic) return;
+            try {
+                // Web Bluetooth requiere enviar los datos como un array de bytes
+                const encoder = new TextEncoder();
+                const data = encoder.encode(mensaje);
+                await writeCharacteristic.writeValue(data);
+            } catch (error) {
+                console.error("Error al enviar:", error);
+            }
+        }
+
+        // Equivalente al evento "BluetoothLE1.StringsReceived"
+        function handleStringsReceived(event) {
+            // Decodificar los bytes recibidos a texto
+            const decoder = new TextDecoder('utf-8');
+            const ultimoRecibido = decoder.decode(event.target.value);
+
+            // Concatenar al historial (exactamente como tus bloques "join")
+            historial = historial + ultimoRecibido + "<br>";
+
+            // Mostrar en el visor
+            visorMensaje.innerHTML = historial;
+
+            // Hacer scroll automático hacia abajo (como tu script inyectado en el WebViewer)
+            visorMensaje.scrollTop = visorMensaje.scrollHeight;
+        }
+    </script>
+</body>
+</html>
